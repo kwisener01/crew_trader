@@ -1287,11 +1287,22 @@ with tab6:
                 st.info("➡️ No change in P&L")
 
 with tab7:
-    st.header("⚡ GEX (Gamma Exposure) Levels")
-    st.info("🎯 Institutional-level analysis showing where market makers must hedge - identifies support/resistance from options positioning")
+    st.header(f"⚡ GEX (Gamma Exposure) Levels - {symbol}")
 
-    # Expiration selector for GEX analysis
-    st.subheader(f"Gamma Exposure Analysis: {symbol}")
+    # Display current symbol info prominently
+    if market_data:
+        gex_info_cols = st.columns([2, 1, 1])
+        with gex_info_cols[0]:
+            st.info(f"📊 **Analyzing**: {symbol} at **${market_data['last']:.2f}** ({market_data['change_percentage']:+.2f}%)")
+        with gex_info_cols[1]:
+            st.metric("Volume", f"{market_data.get('volume', 0):,}")
+        with gex_info_cols[2]:
+            st.metric("Bid/Ask", f"${market_data.get('bid', 0):.2f} / ${market_data.get('ask', 0):.2f}")
+    else:
+        st.info(f"📊 **Analyzing**: {symbol}")
+
+    st.caption("🎯 Institutional-level analysis showing where market makers must hedge - identifies support/resistance from options positioning")
+    st.divider()
 
     expirations_gex = fetch_expirations(symbol)
 
@@ -1351,8 +1362,8 @@ with tab7:
                     ]
 
                     if not options_df.empty and options_df['open_interest'].sum() > 0:
-                        # Initialize GEX analyzer
-                        gex_analyzer = GEXAnalyzer(current_price_gex)
+                        # Initialize GEX analyzer with symbol
+                        gex_analyzer = GEXAnalyzer(current_price_gex, symbol=symbol)
 
                         # Calculate GEX
                         gex_df = gex_analyzer.calculate_gex_from_chain(options_df)

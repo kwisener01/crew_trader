@@ -22,9 +22,10 @@ class GEXAnalyzer:
     - Negative GEX = dealers destabilize price (sell dips, buy rips)
     """
 
-    def __init__(self, current_price, risk_free_rate=0.05):
+    def __init__(self, current_price, risk_free_rate=0.05, symbol=""):
         self.current_price = current_price
         self.risk_free_rate = risk_free_rate
+        self.symbol = symbol
 
     def calculate_gamma(self, S, K, T, r, sigma):
         """Calculate gamma for an option"""
@@ -230,10 +231,11 @@ class GEXAnalyzer:
             return fig
 
         # Create subplots
+        symbol_text = f" ({self.symbol})" if self.symbol else ""
         fig = make_subplots(
             rows=2, cols=1,
             row_heights=[0.7, 0.3],
-            subplot_titles=('Net Gamma Exposure by Strike', 'Call vs Put Open Interest'),
+            subplot_titles=(f'Net Gamma Exposure by Strike{symbol_text}', f'Call vs Put Open Interest{symbol_text}'),
             vertical_spacing=0.15
         )
 
@@ -314,11 +316,12 @@ class GEXAnalyzer:
         fig.update_yaxes(title_text="Net GEX", row=1, col=1)
         fig.update_yaxes(title_text="Open Interest", row=2, col=1)
 
+        title_symbol = f"{self.symbol} - " if self.symbol else ""
         fig.update_layout(
             height=800,
             showlegend=True,
             template='plotly_dark',
-            title_text=f"Gamma Exposure (GEX) Analysis - Current Price: ${self.current_price:.2f}",
+            title_text=f"{title_symbol}Gamma Exposure (GEX) Analysis - Spot: ${self.current_price:.2f}",
             title_font_size=20,
             hovermode='x unified'
         )
