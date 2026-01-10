@@ -455,7 +455,7 @@ with st.sidebar:
         )
     with col_sym2:
         if symbol_input == "Custom":
-            custom_symbol = st.text_input("", value="IWM", label_visibility="collapsed")
+            custom_symbol = st.text_input("Ticker", value="IWM", label_visibility="collapsed", placeholder="Enter ticker")
             symbol = custom_symbol.upper()
         else:
             symbol = symbol_input
@@ -492,9 +492,9 @@ with st.sidebar:
     st.success("✓ OpenAI Connected" if OPENAI_API_KEY else "✗ OpenAI Missing")
 
 # Main Content
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 Live Greeks", "🔍 Options Chain", "🔮 Predictions", "📈 Backtesting", "🤖 AI Council"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔮 Trading Signals", "📊 Live Greeks", "🔍 Options Chain", "📈 Backtesting", "🤖 AI Council"])
 
-with tab1:
+with tab2:
     st.header(f"Live Greeks Analysis: {symbol}")
 
     # Fetch real-time market data first to get current price
@@ -571,7 +571,7 @@ with tab1:
         else:
             st.warning("Unable to fetch market data. Check API credentials.")
 
-with tab2:
+with tab3:
     st.header("Options Chain Explorer")
 
     # Get current market price for filtering
@@ -691,7 +691,7 @@ with tab2:
     else:
         st.warning("Unable to fetch expiration dates.")
 
-with tab3:
+with tab1:
     st.header(f"🔮 Trading Signals: {symbol}")
 
     st.info("📈 Get actionable LONG/SHORT/HOLD signals with precise targets and stop losses")
