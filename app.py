@@ -371,6 +371,52 @@ class BacktestAgent:
                 })
         return pd.DataFrame(results)
 
+    def simulate_ralph_wiggum(self, df, dte=7):
+        """
+        Ralph Wiggum Method: Win-rate focused strategy
+        Take small, quick profits frequently rather than waiting for big moves
+        Goal: 70%+ win rate with tight stops and quick exits
+        """
+        results = []
+        for idx, row in df.iterrows():
+            if idx % dte == 0 and idx + dte < len(df):
+                entry_price = row['close']
+                exit_price = df.iloc[idx + dte]['close']
+
+                # Small profit target (1-2%) and tight stop (0.5-1%)
+                profit_target = entry_price * 1.015  # 1.5% profit
+                stop_loss = entry_price * 0.995    # 0.5% stop
+
+                # Determine if we would have hit target or stop during the period
+                period_data = df.iloc[idx:idx+dte]
+                hit_target = (period_data['high'] >= profit_target).any()
+                hit_stop = (period_data['low'] <= stop_loss).any()
+
+                # Calculate P&L based on what hit first
+                if hit_target and not hit_stop:
+                    # Win: hit target
+                    pnl = (profit_target - entry_price) * 100  # Per contract
+                    outcome = 'WIN'
+                elif hit_stop:
+                    # Loss: hit stop
+                    pnl = (stop_loss - entry_price) * 100
+                    outcome = 'LOSS'
+                else:
+                    # Exit at close if neither hit
+                    pnl = (exit_price - entry_price) * 100
+                    outcome = 'BREAK-EVEN' if abs(pnl) < 10 else ('WIN' if pnl > 0 else 'LOSS')
+
+                results.append({
+                    'date': row['date'],
+                    'entry_price': entry_price,
+                    'exit_price': exit_price if not hit_target and not hit_stop else (profit_target if hit_target else stop_loss),
+                    'pnl': pnl,
+                    'outcome': outcome,
+                    'strategy': 'Ralph Wiggum'
+                })
+
+        return pd.DataFrame(results)
+
     def run_backtest(self):
         """Execute backtest based on selected strategy"""
         df = self.fetch_backtest_data()
@@ -385,6 +431,8 @@ class BacktestAgent:
             results = self.simulate_bull_call_spread(df)
         elif self.strategy_type == "Wheel Strategy":
             results = self.simulate_wheel_strategy(df)
+        elif self.strategy_type == "Ralph Wiggum (Win-Rate Focus)":
+            results = self.simulate_ralph_wiggum(df)
         else:
             return None
 
@@ -721,13 +769,16 @@ with tab1:
 
         # Quick preset buttons
         st.caption("Quick Presets:")
-        col_preset1, col_preset2 = st.columns(2)
+        col_preset1, col_preset2, col_preset3 = st.columns(3)
         with col_preset1:
-            if st.button("⚡ Scalp (1m, 5m)", use_container_width=True):
+            if st.button("⚡ Scalp", use_container_width=True):
                 st.session_state.selected_tf = ["1 Minute", "5 Minutes"]
         with col_preset2:
-            if st.button("📊 Swing (1w, 1mo)", use_container_width=True):
+            if st.button("📊 Swing", use_container_width=True):
                 st.session_state.selected_tf = ["1 Week", "1 Month"]
+        with col_preset3:
+            if st.button("🎯 All", use_container_width=True):
+                st.session_state.selected_tf = list(timeframe_options.values())
 
         st.divider()
 
@@ -778,12 +829,17 @@ with tab1:
 
         if st.button("📡 Generate Signals", use_container_width=True, disabled=not selected_timeframes, type="primary"):
             if selected_timeframes and market_data:
+                # Summary header
+                st.success(f"✅ Generating predictions for {len(selected_timeframes)} timeframe{'s' if len(selected_timeframes) > 1 else ''}: {', '.join(selected_timeframes)}")
+                st.divider()
+
                 # Create two columns for AI and ML predictions
                 col_ai, col_ml = st.columns(2)
 
                 # AI Predictions Column
                 with col_ai:
                     st.subheader("🤖 AI Predictions (GPT-4)")
+                    st.caption(f"📊 Analyzing {len(selected_timeframes)} timeframe{'s' if len(selected_timeframes) > 1 else ''}")
                     with st.spinner("Generating AI signals..."):
                         # Get current Greeks for context
                         if 'greeks' in locals() and 'market_data' in locals():
@@ -805,10 +861,12 @@ with tab1:
                         )
 
                         st.markdown(predictions)
+                        st.caption("💡 AI analyzes each timeframe separately for optimal entry points")
 
                 # ML Predictions Column
                 with col_ml:
                     st.subheader("📊 ML Predictions (K-Means, KNN, Bayesian)")
+                    st.caption("🔬 Ensemble prediction based on historical patterns")
                     with st.spinner("Running ML models..."):
                         # Fetch historical data for ML (60 days should be enough)
                         end_date = datetime.now()
@@ -819,11 +877,15 @@ with tab1:
                             end_date.strftime("%Y-%m-%d")
                         )
 
-                        if not hist_data.empty and len(hist_data) >= 25:
-                            st.caption(f"📈 Analyzing {len(hist_data)} days of data")
+                        # Debug: show what we got
+                        st.caption(f"📊 Fetched {len(hist_data)} days of historical data")
 
-                            # Get ML prediction with smaller lookback
-                            ml_result = predict_price_direction(hist_data, market_data['last'], lookback_days=min(45, len(hist_data) - 5))
+                        if not hist_data.empty and len(hist_data) >= 20:
+                            st.caption(f"✅ Sufficient for ML analysis")
+
+                            # Get ML prediction with adaptive lookback
+                            lookback = max(20, min(45, len(hist_data) - 5))
+                            ml_result = predict_price_direction(hist_data, market_data['last'], lookback_days=lookback)
 
                             if ml_result and 'ensemble' in ml_result:
                                 ensemble = ml_result['ensemble']
@@ -862,12 +924,15 @@ with tab1:
                                             st.write(f"- Confidence: {pred['confidence']:.1f}%")
                                             st.divider()
                             else:
-                                st.warning(f"⚠️ ML models need more data. Got {len(hist_data)} days, need at least 25.")
-                                st.info("💡 ML predictions work best with 60+ days of price history. Try again later for more data.")
+                                st.warning(f"⚠️ ML models couldn't generate prediction with {len(hist_data)} days of data.")
+                                st.info("💡 This can happen if data quality is poor or indicators can't be calculated. Try a different symbol or check back later.")
                         else:
                             data_days = len(hist_data) if not hist_data.empty else 0
-                            st.warning(f"⚠️ Insufficient historical data: {data_days} days available, need 25+ days")
-                            st.info("💡 Possible reasons:\n- Symbol might be newly listed\n- Weekend/holiday (markets closed)\n- API rate limit reached\n\nTry refreshing or check back during market hours.")
+                            st.warning(f"⚠️ Insufficient historical data: {data_days} days available, need 20+ days")
+                            if data_days == 0:
+                                st.info("💡 No historical data available. Possible reasons:\n- Markets are closed (weekend/holiday)\n- Symbol not found\n- API issue\n\nTry: SPY, QQQ, AAPL during market hours.")
+                            else:
+                                st.info(f"💡 Only {data_days} days available. Need at least 20 days for ML predictions. Check back tomorrow for more data.")
 
                 # Trading note spanning both columns
                 st.markdown("---")
@@ -891,7 +956,7 @@ with tab4:
         # Strategy selection
         strategy = st.selectbox(
             "Select Strategy",
-            ["Iron Condor", "Bull Call Spread", "Wheel Strategy"],
+            ["Iron Condor", "Bull Call Spread", "Wheel Strategy", "Ralph Wiggum (Win-Rate Focus)"],
             help="Choose the options strategy to backtest"
         )
 

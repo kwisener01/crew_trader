@@ -87,7 +87,7 @@ class MLPredictor:
         # Drop NaN values
         data = data.dropna()
 
-        if len(data) < 25:  # Need minimum data points (lowered for limited history)
+        if len(data) < 20:  # Need minimum data points (lowered for limited history)
             return None, None
 
         # Create target variable (1 = price up, 0 = price down)
