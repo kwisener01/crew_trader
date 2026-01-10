@@ -10,6 +10,7 @@ import time
 from ml_predictor import predict_price_direction
 from risk_analyzer import OptionsPosition, RiskAnalyzer
 from strategy_optimizer import get_strategy_suggestions, get_position_improvement_suggestions
+from gex_analyzer import GEXAnalyzer
 
 # ==========================================
 # CONFIGURATION (CLOUD SECURE)
@@ -559,7 +560,7 @@ with st.sidebar:
     st.success("✓ OpenAI Connected" if OPENAI_API_KEY else "✗ OpenAI Missing")
 
 # Main Content
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["🔮 Trading Signals", "📊 Live Greeks", "🔍 Options Chain", "📈 Backtesting", "🤖 AI Council", "🎯 Risk Graph"])
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(["🔮 Trading Signals", "📊 Live Greeks", "🔍 Options Chain", "📈 Backtesting", "🤖 AI Council", "🎯 Risk Graph", "⚡ GEX Levels"])
 
 with tab2:
     st.header(f"Live Greeks Analysis: {symbol}")
@@ -1284,6 +1285,219 @@ with tab6:
                 st.error(f"📉 This scenario would HURT your position by ${abs(pnl_change):.2f}")
             else:
                 st.info("➡️ No change in P&L")
+
+with tab7:
+    st.header("⚡ GEX (Gamma Exposure) Levels")
+    st.info("🎯 Institutional-level analysis showing where market makers must hedge - identifies support/resistance from options positioning")
+
+    # Expiration selector for GEX analysis
+    st.subheader(f"Gamma Exposure Analysis: {symbol}")
+
+    expirations_gex = fetch_expirations(symbol)
+
+    if expirations_gex:
+        col_exp, col_btn = st.columns([3, 1])
+        with col_exp:
+            selected_exp_gex = st.selectbox(
+                "Select Expiration for GEX Analysis",
+                expirations_gex,
+                key="gex_expiration",
+                help="Closer expirations have more impact on dealer hedging"
+            )
+
+        with col_btn:
+            st.markdown("<br>", unsafe_allow_html=True)  # Spacing
+            calculate_gex_btn = st.button("📊 Calculate GEX", use_container_width=True, type="primary")
+
+        if calculate_gex_btn:
+            with st.spinner("Calculating gamma exposure levels..."):
+                # Fetch options chain
+                chain = fetch_options_chain(symbol, selected_exp_gex)
+
+                if chain:
+                    # Get current market price
+                    current_price_gex = market_data['last'] if market_data else 450.0
+
+                    # Prepare data for GEX calculation
+                    options_data = []
+                    for option in chain:
+                        # Calculate days to expiration
+                        exp_date = datetime.strptime(selected_exp_gex, "%Y-%m-%d")
+                        days_to_exp = (exp_date - datetime.now()).days
+
+                        # Extract Greeks safely
+                        greeks = option.get('greeks', {})
+                        if isinstance(greeks, dict):
+                            gamma = greeks.get('gamma', 0)
+                        else:
+                            gamma = 0
+
+                        options_data.append({
+                            'strike': option.get('strike', 0),
+                            'option_type': option.get('option_type', 'call'),
+                            'open_interest': option.get('open_interest', 0),
+                            'implied_volatility': option.get('greeks', {}).get('mid_iv', 0.25) if isinstance(option.get('greeks', {}), dict) else 0.25,
+                            'expiration_days': days_to_exp,
+                            'volume': option.get('volume', 0)
+                        })
+
+                    options_df = pd.DataFrame(options_data)
+
+                    # Filter to relevant strikes (within ±30% of current price)
+                    price_range_pct = 0.30
+                    options_df = options_df[
+                        (options_df['strike'] >= current_price_gex * (1 - price_range_pct)) &
+                        (options_df['strike'] <= current_price_gex * (1 + price_range_pct))
+                    ]
+
+                    if not options_df.empty and options_df['open_interest'].sum() > 0:
+                        # Initialize GEX analyzer
+                        gex_analyzer = GEXAnalyzer(current_price_gex)
+
+                        # Calculate GEX
+                        gex_df = gex_analyzer.calculate_gex_from_chain(options_df)
+
+                        if not gex_df.empty:
+                            # Get summary
+                            summary = gex_analyzer.get_gex_summary(gex_df)
+
+                            # Display market regime
+                            st.markdown("### 🎲 Market Regime")
+                            regime_cols = st.columns(3)
+
+                            with regime_cols[0]:
+                                regime_color = summary['regime_color']
+                                if regime_color == 'green':
+                                    st.success(f"**{summary['regime']}**")
+                                elif regime_color == 'red':
+                                    st.error(f"**{summary['regime']}**")
+                                else:
+                                    st.info(f"**{summary['regime']}**")
+
+                            with regime_cols[1]:
+                                st.metric(
+                                    "Total Net GEX",
+                                    f"{summary['total_net_gex']:.2e}",
+                                    delta="Positive" if summary['total_net_gex'] > 0 else "Negative"
+                                )
+
+                            with regime_cols[2]:
+                                if summary['zgl']:
+                                    st.metric("Zero Gamma Level", f"${summary['zgl']:.2f}")
+                                else:
+                                    st.metric("Zero Gamma Level", "Not Found")
+
+                            # Display interpretation
+                            st.info(f"💡 **What This Means**: {summary['interpretation']}")
+
+                            # Gamma Walls
+                            st.markdown("### 🧱 Major Gamma Walls")
+                            st.caption("Strikes with highest gamma exposure - expect price reaction at these levels")
+
+                            if summary['gamma_walls']:
+                                walls_data = []
+                                for wall in summary['gamma_walls']:
+                                    wall_type = "🟢 Support" if wall['net_gex'] > 0 else "🔴 Resistance"
+                                    walls_data.append({
+                                        'Strike': f"${wall['strike']:.2f}",
+                                        'Type': wall_type,
+                                        'Net GEX': f"{wall['net_gex']:.2e}",
+                                        'Call OI': f"{wall['call_oi']:,.0f}",
+                                        'Put OI': f"{wall['put_oi']:,.0f}"
+                                    })
+
+                                st.dataframe(
+                                    pd.DataFrame(walls_data),
+                                    use_container_width=True,
+                                    hide_index=True
+                                )
+
+                                # Trading implications
+                                with st.expander("📖 How to Trade Gamma Walls"):
+                                    st.markdown("""
+**Gamma Walls Explained:**
+
+🟢 **Positive GEX (Support Levels)**:
+- Dealers will BUY on dips toward this strike
+- Acts as price support - hard to break below
+- Consider: Selling puts, buying call spreads
+
+🔴 **Negative GEX (Resistance Levels)**:
+- Dealers will SELL on rallies toward this strike
+- Acts as price resistance - hard to break above
+- Consider: Selling calls, buying put spreads
+
+⚡ **Zero Gamma Level (ZGL)**:
+- Equilibrium point between positive and negative gamma
+- Below ZGL: Negative gamma regime (volatility amplifies)
+- Above ZGL: Positive gamma regime (volatility dampens)
+
+**Trading Strategy**:
+1. Look for price to bounce off positive GEX levels (support)
+2. Fade moves into negative GEX levels (resistance)
+3. Expect higher volatility when price is below ZGL
+4. Expect lower volatility when price is above ZGL
+                                    """)
+
+                            # Visualization
+                            st.divider()
+                            st.markdown("### 📊 GEX Visualization")
+
+                            fig_gex = gex_analyzer.create_gex_visualization(gex_df)
+                            st.plotly_chart(fig_gex, use_container_width=True)
+
+                            # Additional insights
+                            st.divider()
+                            st.markdown("### 🧠 AI Interpretation")
+
+                            if st.button("🤖 Get AI Analysis of GEX Levels", use_container_width=True):
+                                with st.spinner("Analyzing GEX positioning..."):
+                                    # Prepare GEX summary for AI
+                                    walls_text = "\n".join([
+                                        f"- ${wall['strike']:.2f}: {'Support' if wall['net_gex'] > 0 else 'Resistance'} (GEX: {wall['net_gex']:.2e})"
+                                        for wall in summary['gamma_walls'][:3]
+                                    ])
+
+                                    gex_prompt = f"""Analyze this GEX (Gamma Exposure) data for {symbol} at ${current_price_gex:.2f}:
+
+**Market Regime**: {summary['regime']}
+**Interpretation**: {summary['interpretation']}
+**Zero Gamma Level**: ${summary['zgl']:.2f if summary['zgl'] else 'N/A'}
+
+**Top Gamma Walls**:
+{walls_text}
+
+Provide:
+1. **Immediate Price Outlook** (next 1-3 days)
+2. **Key Levels to Watch** (where GEX suggests price will react)
+3. **Trading Strategy** (specific trade ideas based on GEX positioning)
+4. **Risk Warning** (what could invalidate this setup)
+
+Be specific with strikes and actionable."""
+
+                                    try:
+                                        response = client.chat.completions.create(
+                                            model="gpt-4-turbo-preview",
+                                            messages=[
+                                                {"role": "system", "content": "You are an expert options trader specializing in gamma exposure analysis and market maker positioning."},
+                                                {"role": "user", "content": gex_prompt}
+                                            ],
+                                            temperature=0.7,
+                                            max_tokens=800
+                                        )
+                                        gex_analysis = response.choices[0].message.content
+                                        st.markdown(gex_analysis)
+                                    except Exception as e:
+                                        st.error(f"AI analysis unavailable: {str(e)}")
+
+                        else:
+                            st.warning("⚠️ Unable to calculate GEX - insufficient gamma data")
+                    else:
+                        st.warning("⚠️ No options data available or zero open interest for this expiration")
+                else:
+                    st.error("❌ Unable to fetch options chain")
+    else:
+        st.warning("Unable to fetch expiration dates. Check API credentials.")
 
 # Footer
 st.divider()
