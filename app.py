@@ -964,11 +964,34 @@ with tab4:
         )
 
         # Date range
-        end_date = datetime.now()
-        start_date = end_date - timedelta(days=365)
+        today = datetime.now().date()
+        default_start = today - timedelta(days=365)
 
-        start = st.date_input("Start Date", value=start_date, max_value=end_date)
-        end = st.date_input("End Date", value=end_date, max_value=end_date)
+        col_start, col_end = st.columns(2)
+        with col_start:
+            start = st.date_input(
+                "Start Date",
+                value=default_start,
+                max_value=today,
+                help="Beginning of backtest period"
+            )
+        with col_end:
+            end = st.date_input(
+                "End Date",
+                value=today,
+                max_value=today,
+                help="End of backtest period (cannot be future - no data exists!)"
+            )
+
+        # Validation
+        if start > end:
+            st.error("⚠️ Start date must be before end date")
+
+        date_range_days = (end - start).days
+        if date_range_days < 30:
+            st.warning(f"⚠️ Date range is only {date_range_days} days. Consider at least 90 days for meaningful results.")
+        else:
+            st.caption(f"📊 Backtesting over {date_range_days} days ({date_range_days/365:.1f} years)")
 
         # Capital
         initial_capital = st.number_input(
