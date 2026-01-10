@@ -374,6 +374,88 @@ class BacktestAgent:
                 })
         return pd.DataFrame(results)
 
+    def simulate_directional_scalp(self, df):
+        """
+        Directional Scalp: Buy calls when bullish, puts when bearish
+        Exit at 50% profit target or -50% stop loss
+        Can achieve exponential returns by compounding wins
+        Uses momentum to determine direction
+        """
+        results = []
+        account_value = self.capital
+
+        for idx in range(len(df) - 1):
+            row = df.iloc[idx]
+            next_row = df.iloc[idx + 1]
+
+            entry_price = row['close']
+            exit_price = next_row['close']
+
+            # Determine direction using 5-day momentum
+            if idx >= 5:
+                momentum = (entry_price - df.iloc[idx - 5]['close']) / df.iloc[idx - 5]['close']
+
+                # Only take trades with clear momentum (>0.5% move)
+                if abs(momentum) < 0.005:
+                    continue
+
+                direction = 'CALL' if momentum > 0 else 'PUT'
+
+                # Simulate option cost (ATM option ~3% of stock price)
+                option_cost = entry_price * 0.03
+
+                # Calculate how many contracts we can buy (risk 10% of account per trade)
+                risk_amount = account_value * 0.10
+                num_contracts = max(1, int(risk_amount / (option_cost * 100)))
+
+                # Calculate move
+                price_move_pct = (exit_price - entry_price) / entry_price
+
+                # Option amplification (options move ~10x the stock move for ATM)
+                option_amplification = 10
+
+                if direction == 'CALL':
+                    # Profit if price goes up
+                    option_pnl_pct = price_move_pct * option_amplification
+                else:  # PUT
+                    # Profit if price goes down
+                    option_pnl_pct = -price_move_pct * option_amplification
+
+                # Cap gains at +100% (option doubles), limit loss to -100% (option expires worthless)
+                option_pnl_pct = max(-1.0, min(1.0, option_pnl_pct))
+
+                # Calculate dollar P&L
+                position_size = num_contracts * option_cost * 100
+                pnl = position_size * option_pnl_pct
+
+                # Determine outcome based on profit target / stop loss
+                if option_pnl_pct >= 0.50:  # Hit 50% profit target
+                    pnl = position_size * 0.50  # Take profit at 50%
+                    outcome = 'WIN'
+                    account_value += pnl
+                elif option_pnl_pct <= -0.50:  # Hit 50% stop loss
+                    pnl = position_size * -0.50  # Stop out at -50%
+                    outcome = 'LOSS'
+                    account_value += pnl
+                else:
+                    # Exit at close
+                    outcome = 'WIN' if pnl > 0 else 'LOSS'
+                    account_value += pnl
+
+                results.append({
+                    'date': row['date'],
+                    'entry_price': entry_price,
+                    'exit_price': exit_price,
+                    'pnl': pnl,
+                    'outcome': outcome,
+                    'strategy': f'Directional Scalp ({direction})',
+                    'account_value': account_value,
+                    'direction': direction,
+                    'contracts': num_contracts
+                })
+
+        return pd.DataFrame(results)
+
     def simulate_0dte_straddle(self, df):
         """
         0DTE ATM Straddle: Buy ATM call + put expiring same day
@@ -465,7 +547,9 @@ class BacktestAgent:
             return None
 
         # Run appropriate strategy
-        if self.strategy_type == "Iron Condor":
+        if self.strategy_type == "Directional Scalp (Calls/Puts)":
+            results = self.simulate_directional_scalp(df)
+        elif self.strategy_type == "Iron Condor":
             results = self.simulate_iron_condor(df)
         elif self.strategy_type == "Bull Call Spread":
             results = self.simulate_bull_call_spread(df)
@@ -998,7 +1082,7 @@ with tab4:
         # Strategy selection
         strategy = st.selectbox(
             "Select Strategy",
-            ["Iron Condor", "Bull Call Spread", "Wheel Strategy", "0DTE ATM Straddle", "Credit Spread"],
+            ["Directional Scalp (Calls/Puts)", "Iron Condor", "Bull Call Spread", "Wheel Strategy", "0DTE ATM Straddle", "Credit Spread"],
             help="Choose the options strategy to backtest"
         )
 
@@ -1100,8 +1184,29 @@ with tab4:
                     st.divider()
                     st.subheader("📊 Equity Curve")
                     trades_df = results['trades']
-                    trades_df['cumulative_pnl'] = trades_df['pnl'].cumsum()
-                    st.line_chart(trades_df.set_index('date')['cumulative_pnl'])
+
+                    # For Directional Scalp, show compounded account growth (exponential returns)
+                    if 'account_value' in trades_df.columns:
+                        st.caption("⚡ **Compounded Returns** - Account value grows exponentially by reinvesting profits")
+                        st.line_chart(trades_df.set_index('date')['account_value'])
+
+                        # Show growth metrics
+                        growth_cols = st.columns(3)
+                        with growth_cols[0]:
+                            final_value = trades_df['account_value'].iloc[-1]
+                            growth_pct = ((final_value - initial_capital) / initial_capital) * 100
+                            st.metric("Final Account Value", f"${final_value:,.2f}", delta=f"+{growth_pct:.1f}%")
+                        with growth_cols[1]:
+                            max_value = trades_df['account_value'].max()
+                            st.metric("Peak Account Value", f"${max_value:,.2f}")
+                        with growth_cols[2]:
+                            min_value = trades_df['account_value'].min()
+                            drawdown = ((min_value - initial_capital) / initial_capital) * 100
+                            st.metric("Worst Drawdown", f"{drawdown:.1f}%")
+                    else:
+                        # Standard cumulative P&L for other strategies
+                        trades_df['cumulative_pnl'] = trades_df['pnl'].cumsum()
+                        st.line_chart(trades_df.set_index('date')['cumulative_pnl'])
 
                     # Show trade history
                     with st.expander("📋 View Trade History"):
