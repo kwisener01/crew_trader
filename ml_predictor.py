@@ -48,11 +48,11 @@ class MLPredictor:
         data['bb_lower'] = data['bb_middle'] - (bb_std * 2)
         data['bb_width'] = (data['bb_upper'] - data['bb_lower']) / data['bb_middle']
 
-        # Moving Averages
+        # Moving Averages (using shorter windows for limited data)
+        data['sma_10'] = data['close'].rolling(window=10).mean()
         data['sma_20'] = data['close'].rolling(window=20).mean()
-        data['sma_50'] = data['close'].rolling(window=50).mean()
-        data['ema_12'] = data['close'].ewm(span=12, adjust=False).mean()
-        data['ema_26'] = data['close'].ewm(span=26, adjust=False).mean()
+        data['ema_9'] = data['close'].ewm(span=9, adjust=False).mean()
+        data['ema_21'] = data['close'].ewm(span=21, adjust=False).mean()
 
         # Price momentum
         data['momentum'] = data['close'].pct_change(periods=10)
@@ -87,7 +87,7 @@ class MLPredictor:
         # Drop NaN values
         data = data.dropna()
 
-        if len(data) < 30:  # Need minimum data points
+        if len(data) < 25:  # Need minimum data points (lowered for limited history)
             return None, None
 
         # Create target variable (1 = price up, 0 = price down)

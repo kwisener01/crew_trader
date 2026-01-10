@@ -225,12 +225,28 @@ def fetch_historical_data(symbol, start_date, end_date):
         response.raise_for_status()
         data = response.json()
 
-        if 'history' in data and 'day' in data['history']:
-            df = pd.DataFrame(data['history']['day'])
-            df['date'] = pd.to_datetime(df['date'])
-            return df
+        if 'history' in data and data['history'] is not None:
+            if 'day' in data['history']:
+                day_data = data['history']['day']
+
+                # Handle case where 'day' might be a single dict or list
+                if isinstance(day_data, dict):
+                    day_data = [day_data]
+
+                if day_data:
+                    df = pd.DataFrame(day_data)
+
+                    # Ensure required columns exist
+                    required_cols = ['date', 'open', 'high', 'low', 'close', 'volume']
+                    if all(col in df.columns for col in required_cols):
+                        df['date'] = pd.to_datetime(df['date'])
+                        # Sort by date to ensure chronological order
+                        df = df.sort_values('date').reset_index(drop=True)
+                        return df
+                    else:
+                        st.warning(f"Missing required columns. Got: {df.columns.tolist()}")
     except Exception as e:
-        st.error(f"Error fetching historical data: {str(e)}")
+        st.warning(f"Error fetching historical data: {str(e)}")
 
     return pd.DataFrame()
 
@@ -794,18 +810,20 @@ with tab1:
                 with col_ml:
                     st.subheader("📊 ML Predictions (K-Means, KNN, Bayesian)")
                     with st.spinner("Running ML models..."):
-                        # Fetch historical data for ML
+                        # Fetch historical data for ML (60 days should be enough)
                         end_date = datetime.now()
-                        start_date = end_date - timedelta(days=90)
+                        start_date = end_date - timedelta(days=60)
                         hist_data = fetch_historical_data(
                             symbol,
                             start_date.strftime("%Y-%m-%d"),
                             end_date.strftime("%Y-%m-%d")
                         )
 
-                        if not hist_data.empty:
-                            # Get ML prediction
-                            ml_result = predict_price_direction(hist_data, market_data['last'], lookback_days=60)
+                        if not hist_data.empty and len(hist_data) >= 25:
+                            st.caption(f"📈 Analyzing {len(hist_data)} days of data")
+
+                            # Get ML prediction with smaller lookback
+                            ml_result = predict_price_direction(hist_data, market_data['last'], lookback_days=min(45, len(hist_data) - 5))
 
                             if ml_result and 'ensemble' in ml_result:
                                 ensemble = ml_result['ensemble']
@@ -844,9 +862,12 @@ with tab1:
                                             st.write(f"- Confidence: {pred['confidence']:.1f}%")
                                             st.divider()
                             else:
-                                st.warning("Insufficient data for ML predictions")
+                                st.warning(f"⚠️ ML models need more data. Got {len(hist_data)} days, need at least 25.")
+                                st.info("💡 ML predictions work best with 60+ days of price history. Try again later for more data.")
                         else:
-                            st.warning("Unable to fetch historical data for ML analysis")
+                            data_days = len(hist_data) if not hist_data.empty else 0
+                            st.warning(f"⚠️ Insufficient historical data: {data_days} days available, need 25+ days")
+                            st.info("💡 Possible reasons:\n- Symbol might be newly listed\n- Weekend/holiday (markets closed)\n- API rate limit reached\n\nTry refreshing or check back during market hours.")
 
                 # Trading note spanning both columns
                 st.markdown("---")
