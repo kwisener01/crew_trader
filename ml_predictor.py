@@ -122,10 +122,19 @@ class MLPredictor:
         cluster_mask = clusters == current_cluster
         # Use data (cleaned df) which aligns with clusters
         data_aligned = data.iloc[:-1].reset_index(drop=True)  # Remove last row to align with X
-        cluster_returns = data_aligned.loc[cluster_mask, 'close'].pct_change()
+        # Calculate returns first, then filter to avoid NaN issues
+        all_returns = data_aligned['close'].pct_change()
+        cluster_returns = all_returns[cluster_mask].dropna()
 
-        avg_return = cluster_returns.mean()
-        std_return = cluster_returns.std()
+        # Handle NaN values with fallback
+        avg_return = cluster_returns.mean() if len(cluster_returns) > 0 else 0.0
+        std_return = cluster_returns.std() if len(cluster_returns) > 1 else 0.01
+
+        # Safety check for NaN
+        if pd.isna(avg_return):
+            avg_return = 0.0
+        if pd.isna(std_return) or std_return == 0:
+            std_return = 0.01
 
         # Predict direction and targets
         if avg_return > 0.001:  # Bullish cluster
@@ -180,9 +189,17 @@ class MLPredictor:
         distances, indices = knn.kneighbors(X_current_scaled)
         # Use cleaned data aligned with X
         data_aligned = data.iloc[:-1].reset_index(drop=True)
-        neighbor_returns = data_aligned.iloc[indices[0]]['close'].pct_change().values
-        avg_neighbor_return = np.mean(neighbor_returns)
-        std_neighbor_return = np.std(neighbor_returns)
+        # Calculate returns first to avoid NaN issues
+        all_returns = data_aligned['close'].pct_change()
+        neighbor_returns = all_returns.iloc[indices[0]].dropna().values
+        avg_neighbor_return = np.mean(neighbor_returns) if len(neighbor_returns) > 0 else 0.0
+        std_neighbor_return = np.std(neighbor_returns) if len(neighbor_returns) > 1 else 0.01
+
+        # Safety check for NaN
+        if pd.isna(avg_neighbor_return):
+            avg_neighbor_return = 0.0
+        if pd.isna(std_neighbor_return) or std_neighbor_return == 0:
+            std_neighbor_return = 0.01
 
         # Calculate target and stop loss
         if prediction == 1:  # Price expected to go up
@@ -229,20 +246,37 @@ class MLPredictor:
         down_mask = y_train == 0
 
         # Use cleaned data aligned with y_train
-        data_aligned = data.iloc[:-2].reset_index(drop=True)  # Remove last 2 rows to align with y_train
+        # data.iloc[:-1] gives len(data)-1, pct_change().dropna() gives len(data)-2, same as y_train
+        data_aligned = data.iloc[:-1].reset_index(drop=True)
         returns = data_aligned['close'].pct_change().dropna()
-        # Adjust masks to match returns length
-        returns_mask_len = len(returns)
-        up_mask_adj = up_mask[:returns_mask_len]
-        down_mask_adj = down_mask[:returns_mask_len]
 
-        up_returns = returns[up_mask_adj].mean() if up_mask_adj.sum() > 0 else 0.01
-        down_returns = returns[down_mask_adj].mean() if down_mask_adj.sum() > 0 else -0.01
-        up_std = returns[up_mask_adj].std() if up_mask_adj.sum() > 0 else 0.005
-        down_std = returns[down_mask_adj].std() if down_mask_adj.sum() > 0 else 0.005
+        # Ensure masks and returns are same length
+        if len(returns) == len(up_mask):
+            up_returns = returns[up_mask].mean() if up_mask.sum() > 0 else 0.01
+            down_returns = returns[down_mask].mean() if down_mask.sum() > 0 else -0.01
+            up_std = returns[up_mask].std() if up_mask.sum() > 1 else 0.005
+            down_std = returns[down_mask].std() if down_mask.sum() > 1 else 0.005
+        else:
+            # Fallback values if alignment fails
+            up_returns = 0.01
+            down_returns = -0.01
+            up_std = 0.005
+            down_std = 0.005
 
         # Weighted prediction based on probabilities
         expected_return = probabilities[1] * up_returns + probabilities[0] * down_returns
+
+        # Safety check for NaN values
+        if pd.isna(expected_return):
+            expected_return = 0.0
+        if pd.isna(up_returns):
+            up_returns = 0.01
+        if pd.isna(down_returns):
+            down_returns = -0.01
+        if pd.isna(up_std) or up_std == 0:
+            up_std = 0.005
+        if pd.isna(down_std) or down_std == 0:
+            down_std = 0.005
 
         if expected_return > 0.001:
             direction = "LONG"
