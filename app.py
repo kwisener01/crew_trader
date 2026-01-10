@@ -6,6 +6,7 @@ import requests
 from datetime import datetime, timedelta
 from openai import OpenAI
 import os
+import time
 
 # ==========================================
 # CONFIGURATION (CLOUD SECURE)
@@ -426,11 +427,41 @@ st.set_page_config(
 st.title("🎯 XSP Alpha Council")
 st.caption("Institutional-Grade Options Greeks Dashboard")
 
+# Auto-refresh functionality
+if 'last_refresh' not in st.session_state:
+    st.session_state.last_refresh = time.time()
+
 # Sidebar Configuration
 with st.sidebar:
     st.header("⚙️ Configuration")
     symbol = st.text_input("Symbol", value="SPY", help="Enter ticker symbol")
     risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 5.0) / 100
+
+    st.divider()
+    st.subheader("Auto-Refresh")
+    auto_refresh_enabled = st.checkbox("Enable Auto-Refresh", value=True)
+    refresh_interval = st.selectbox(
+        "Refresh Interval",
+        options=[30, 60, 120],
+        format_func=lambda x: f"{x} seconds",
+        index=1,
+        help="How often to refresh market data"
+    )
+
+    if auto_refresh_enabled:
+        current_time = time.time()
+        time_since_refresh = current_time - st.session_state.last_refresh
+
+        if time_since_refresh >= refresh_interval:
+            st.session_state.last_refresh = current_time
+            st.rerun()
+
+        # Show countdown
+        time_until_refresh = refresh_interval - int(time_since_refresh)
+        st.caption(f"⏱️ Next refresh in: {max(0, time_until_refresh)}s")
+        time.sleep(1)
+        if time_until_refresh > 0:
+            st.rerun()
 
     st.divider()
     st.caption("API Status")
@@ -443,21 +474,31 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs(["📊 Live Greeks", "🔍 Options Chain"
 with tab1:
     st.header(f"Live Greeks Analysis: {symbol}")
 
+    # Fetch real-time market data first to get current price
+    market_data = fetch_market_data(symbol)
+    current_price = market_data['last'] if market_data else 450.0
+
     col1, col2 = st.columns([1, 2])
 
     with col1:
         st.subheader("Position Setup")
-        strike = st.number_input("Strike Price", min_value=0.0, value=450.0, step=1.0)
+
+        # Use current market price as default strike
+        strike = st.number_input(
+            "Strike Price",
+            min_value=0.0,
+            value=float(round(current_price)),
+            step=1.0,
+            help=f"Current {symbol} price: ${current_price:.2f}"
+        )
         days_to_exp = st.number_input("Days to Expiration", min_value=1, value=30)
         iv = st.slider("Implied Volatility (%)", 0.0, 200.0, 25.0) / 100
         option_type = st.radio("Option Type", ["call", "put"])
 
-        if st.button("🔄 Refresh Market Data", use_container_width=True):
+        if st.button("🔄 Manual Refresh", use_container_width=True):
             st.rerun()
 
     with col2:
-        # Fetch real-time market data
-        market_data = fetch_market_data(symbol)
 
         if market_data:
             st.metric(
@@ -510,6 +551,33 @@ with tab1:
 with tab2:
     st.header("Options Chain Explorer")
 
+    # Get current market price for filtering
+    market_data_chain = fetch_market_data(symbol)
+    current_price_chain = market_data_chain['last'] if market_data_chain else 450.0
+
+    st.info(f"💵 Current {symbol} Price: ${current_price_chain:.2f} | ATM strikes are near this price, OTM strikes are further away")
+
+    # Filter controls
+    col_filter1, col_filter2 = st.columns([1, 2])
+    with col_filter1:
+        filter_option = st.radio(
+            "Strike Filter",
+            ["ATM + Slightly OTM (Default)", "All Strikes", "Custom Range"],
+            help="ATM shows strikes near current price, OTM shows strikes above (calls) or below (puts) current price"
+        )
+
+    with col_filter2:
+        if filter_option == "Custom Range":
+            strike_range = st.slider(
+                "Strike Range (% from current price)",
+                min_value=1,
+                max_value=50,
+                value=10,
+                help="Show strikes within this % range of current price"
+            )
+        else:
+            strike_range = 5  # Default 5% for ATM + OTM
+
     expirations = fetch_expirations(symbol)
 
     if expirations:
@@ -522,6 +590,22 @@ with tab2:
                 if chain:
                     df = pd.DataFrame(chain)
 
+                    # Apply strike filtering based on selection
+                    if filter_option != "All Strikes":
+                        # Calculate ATM and OTM range
+                        lower_bound = current_price_chain * (1 - strike_range / 100)
+                        upper_bound = current_price_chain * (1 + strike_range / 100)
+
+                        if filter_option == "ATM + Slightly OTM (Default)":
+                            # For calls: ATM to slightly OTM (above current price)
+                            # For puts: ATM to slightly OTM (below current price)
+                            df = df[
+                                ((df['option_type'] == 'call') & (df['strike'] >= current_price_chain * 0.98) & (df['strike'] <= current_price_chain * 1.10)) |
+                                ((df['option_type'] == 'put') & (df['strike'] >= current_price_chain * 0.90) & (df['strike'] <= current_price_chain * 1.02))
+                            ]
+                        else:  # Custom Range
+                            df = df[(df['strike'] >= lower_bound) & (df['strike'] <= upper_bound)]
+
                     # Split into calls and puts
                     calls = df[df['option_type'] == 'call'].copy()
                     puts = df[df['option_type'] == 'put'].copy()
@@ -529,7 +613,7 @@ with tab2:
                     col_call, col_put = st.columns(2)
 
                     with col_call:
-                        st.subheader("📞 Calls")
+                        st.subheader(f"📞 Calls ({len(calls)} strikes)")
                         if not calls.empty:
                             # Select basic columns, safely handle Greeks if available
                             display_cols = ['strike', 'last', 'bid', 'ask', 'volume', 'open_interest']
@@ -543,15 +627,19 @@ with tab2:
                                 calls['vega'] = calls['greeks'].apply(lambda x: x.get('vega', 0) if isinstance(x, dict) else 0)
                                 display_cols.extend(['delta', 'gamma', 'theta', 'vega'])
 
+                            # Sort by strike price
+                            calls = calls.sort_values('strike')
                             calls_display = calls[display_cols].copy()
                             col_names = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI']
                             if len(display_cols) > 6:
                                 col_names.extend(['Delta', 'Gamma', 'Theta', 'Vega'])
                             calls_display.columns = col_names
                             st.dataframe(calls_display, use_container_width=True)
+                        else:
+                            st.warning("No call options match the filter criteria.")
 
                     with col_put:
-                        st.subheader("📉 Puts")
+                        st.subheader(f"📉 Puts ({len(puts)} strikes)")
                         if not puts.empty:
                             # Select basic columns, safely handle Greeks if available
                             display_cols = ['strike', 'last', 'bid', 'ask', 'volume', 'open_interest']
@@ -565,12 +653,16 @@ with tab2:
                                 puts['vega'] = puts['greeks'].apply(lambda x: x.get('vega', 0) if isinstance(x, dict) else 0)
                                 display_cols.extend(['delta', 'gamma', 'theta', 'vega'])
 
+                            # Sort by strike price descending (higher strikes first for puts)
+                            puts = puts.sort_values('strike', ascending=False)
                             puts_display = puts[display_cols].copy()
                             col_names = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI']
                             if len(display_cols) > 6:
                                 col_names.extend(['Delta', 'Gamma', 'Theta', 'Vega'])
                             puts_display.columns = col_names
                             st.dataframe(puts_display, use_container_width=True)
+                        else:
+                            st.warning("No put options match the filter criteria.")
                 else:
                     st.error("No options data available.")
     else:
