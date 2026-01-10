@@ -8,6 +8,8 @@ from openai import OpenAI
 import os
 import time
 from ml_predictor import predict_price_direction
+from risk_analyzer import OptionsPosition, RiskAnalyzer
+from strategy_optimizer import get_strategy_suggestions, get_position_improvement_suggestions
 
 # ==========================================
 # CONFIGURATION (CLOUD SECURE)
@@ -557,7 +559,7 @@ with st.sidebar:
     st.success("✓ OpenAI Connected" if OPENAI_API_KEY else "✗ OpenAI Missing")
 
 # Main Content
-tab1, tab2, tab3, tab4, tab5 = st.tabs(["🔮 Trading Signals", "📊 Live Greeks", "🔍 Options Chain", "📈 Backtesting", "🤖 AI Council"])
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(["🔮 Trading Signals", "📊 Live Greeks", "🔍 Options Chain", "📈 Backtesting", "🤖 AI Council", "🎯 Risk Graph"])
 
 with tab2:
     st.header(f"Live Greeks Analysis: {symbol}")
@@ -1082,6 +1084,206 @@ with tab5:
                 st.markdown(analysis)
     else:
         st.info("👆 Calculate Greeks in the Live Greeks tab first to enable AI analysis.")
+
+with tab6:
+    st.header("🎯 Interactive Risk Graph & Strategy Optimizer")
+    st.info("📊 Visualize your position's P&L across price and time, and get AI-powered strategy suggestions")
+
+    # Initialize session state for positions
+    if 'risk_positions' not in st.session_state:
+        st.session_state.risk_positions = []
+
+    col_left, col_right = st.columns([1, 1])
+
+    with col_left:
+        st.subheader("Position Builder")
+
+        # Position input form
+        with st.form("add_position"):
+            st.markdown("### Add Option Leg")
+
+            leg_col1, leg_col2 = st.columns(2)
+            with leg_col1:
+                option_type_leg = st.selectbox("Type", ["Call", "Put"], key="leg_type")
+                strike_leg = st.number_input("Strike Price", min_value=1.0, value=float(market_data['last']) if market_data else 450.0, step=1.0, key="leg_strike")
+                quantity_leg = st.number_input("Quantity", min_value=-100, max_value=100, value=1, step=1,
+                                              help="Positive = Long (buy), Negative = Short (sell)", key="leg_qty")
+
+            with leg_col2:
+                days_to_exp_leg = st.number_input("Days to Expiration", min_value=1, max_value=365, value=30, step=1, key="leg_dte")
+                entry_price_leg = st.number_input("Entry Price (per contract)", min_value=0.01, value=5.0, step=0.1, key="leg_price")
+                iv_leg = st.slider("Implied Volatility (%)", min_value=1, max_value=100, value=25, step=1, key="leg_iv") / 100
+
+            col_add, col_clear = st.columns(2)
+            with col_add:
+                add_btn = st.form_submit_button("➕ Add Leg", use_container_width=True)
+            with col_clear:
+                clear_btn = st.form_submit_button("🗑️ Clear All", use_container_width=True)
+
+            if add_btn:
+                exp_date = datetime.now() + timedelta(days=days_to_exp_leg)
+                position = OptionsPosition(
+                    option_type=option_type_leg,
+                    strike=strike_leg,
+                    expiration=exp_date,
+                    quantity=quantity_leg,
+                    entry_price=entry_price_leg,
+                    current_iv=iv_leg
+                )
+                st.session_state.risk_positions.append(position)
+                st.success(f"✅ Added {quantity_leg} {option_type_leg} ${strike_leg}")
+
+            if clear_btn:
+                st.session_state.risk_positions = []
+                st.success("🗑️ Cleared all positions")
+
+        # Display current positions
+        if st.session_state.risk_positions:
+            st.markdown("### Current Position")
+            position_data = []
+            for i, pos in enumerate(st.session_state.risk_positions):
+                position_data.append({
+                    '#': i + 1,
+                    'Type': pos.option_type.upper(),
+                    'Strike': f"${pos.strike:.2f}",
+                    'Qty': pos.quantity,
+                    'Premium': f"${pos.entry_price:.2f}",
+                    'DTE': (pos.expiration - datetime.now()).days,
+                    'IV': f"{pos.current_iv*100:.0f}%"
+                })
+            st.dataframe(pd.DataFrame(position_data), use_container_width=True, hide_index=True)
+        else:
+            st.info("👆 Add option legs to build your position")
+
+    with col_right:
+        st.subheader("AI Strategy Optimizer")
+
+        if st.session_state.risk_positions:
+            st.markdown("**Current Position** - Get AI suggestions to optimize")
+        else:
+            st.markdown("**New Strategy** - Build from scratch with AI")
+
+        # Strategy builder inputs
+        with st.form("strategy_optimizer"):
+            opt_col1, opt_col2 = st.columns(2)
+            with opt_col1:
+                outlook = st.selectbox("Market Outlook", ["Bullish", "Bearish", "Neutral"], key="outlook")
+                risk_tolerance = st.selectbox("Risk Tolerance", ["Conservative", "Moderate", "Aggressive"], key="risk_tol")
+            with opt_col2:
+                capital = st.number_input("Available Capital ($)", min_value=100, value=10000, step=500, key="capital")
+
+            optimize_btn = st.form_submit_button("🤖 Get AI Suggestions", use_container_width=True, type="primary")
+
+            if optimize_btn:
+                with st.spinner("AI analyzing optimal strategies..."):
+                    current_price = market_data['last'] if market_data else 450.0
+
+                    # If position exists, get improvement suggestions
+                    if st.session_state.risk_positions:
+                        analyzer = RiskAnalyzer(st.session_state.risk_positions, current_price)
+                        position_summary = analyzer.get_position_summary()
+
+                        # Get both optimization and improvement suggestions
+                        st.markdown("### 💡 Position Improvement Suggestions")
+                        improvements = get_position_improvement_suggestions(
+                            position_summary, symbol, current_price, client
+                        )
+                        st.markdown(improvements)
+
+                        st.divider()
+
+                    # Get new strategy suggestions
+                    st.markdown("### 🎯 Alternative Strategy Suggestions")
+                    suggestions = get_strategy_suggestions(
+                        symbol, current_price, outlook, risk_tolerance,
+                        capital, None, market_data, client
+                    )
+                    st.markdown(suggestions)
+
+    # Risk Graph Visualization
+    if st.session_state.risk_positions:
+        st.divider()
+        st.subheader("📈 Interactive Risk Graph")
+
+        current_price = market_data['last'] if market_data else 450.0
+        analyzer = RiskAnalyzer(st.session_state.risk_positions, current_price)
+
+        # Get position summary
+        summary = analyzer.get_position_summary()
+
+        # Display key metrics
+        metric_cols = st.columns(5)
+        with metric_cols[0]:
+            st.metric("Current P&L", f"${summary['current_pnl']:.2f}",
+                     delta="Open" if summary['current_pnl'] != 0 else None)
+        with metric_cols[1]:
+            st.metric("Max Profit", f"${summary['max_profit']:.2f}")
+        with metric_cols[2]:
+            st.metric("Max Loss", f"${summary['max_loss']:.2f}")
+        with metric_cols[3]:
+            st.metric("Risk/Reward", f"{summary['risk_reward']:.2f}:1")
+        with metric_cols[4]:
+            st.metric("Position Delta", f"{summary['greeks']['delta']:.2f}")
+
+        # Greeks display
+        with st.expander("📊 Position Greeks"):
+            greek_cols = st.columns(4)
+            with greek_cols[0]:
+                st.metric("Delta", f"{summary['greeks']['delta']:.2f}")
+            with greek_cols[1]:
+                st.metric("Gamma", f"{summary['greeks']['gamma']:.4f}")
+            with greek_cols[2]:
+                st.metric("Theta", f"${summary['greeks']['theta']:.2f}/day")
+            with greek_cols[3]:
+                st.metric("Vega", f"${summary['greeks']['vega']:.2f}")
+
+        # Breakevens
+        if summary['breakevens']:
+            st.info(f"💚 Breakeven Points: {', '.join([f'${be:.2f}' for be in summary['breakevens']])}")
+
+        # Generate and display risk graph
+        fig = analyzer.create_risk_graph()
+        st.plotly_chart(fig, use_container_width=True)
+
+        # What-if scenarios
+        with st.expander("🔮 What-If Scenarios"):
+            st.markdown("**Scenario Analysis**: See how your P&L changes with different market conditions")
+
+            scenario_cols = st.columns(3)
+            with scenario_cols[0]:
+                price_change = st.slider("Stock Price Change (%)", min_value=-30, max_value=30, value=0, step=5, key="price_change")
+            with scenario_cols[1]:
+                iv_change = st.slider("IV Change (%)", min_value=-50, max_value=50, value=0, step=10, key="iv_change")
+            with scenario_cols[2]:
+                days_forward = st.slider("Days Forward", min_value=0, max_value=30, value=7, step=1, key="days_forward")
+
+            # Calculate scenario P&L
+            scenario_price = current_price * (1 + price_change / 100)
+            scenario_iv_change = iv_change / 100
+            scenario_dte = max(0, (st.session_state.risk_positions[0].expiration - datetime.now()).days - days_forward)
+
+            scenario_pnl = analyzer.calculate_position_pnl(
+                np.array([scenario_price]),
+                days_to_expiration=scenario_dte,
+                iv_change=scenario_iv_change
+            )[0]
+
+            pnl_change = scenario_pnl - summary['current_pnl']
+
+            st.markdown(f"""
+### Scenario Result:
+- **Stock Price**: ${current_price:.2f} → ${scenario_price:.2f} ({price_change:+.0f}%)
+- **IV Change**: {iv_change:+.0f}%
+- **Time Passed**: {days_forward} days
+- **New P&L**: ${scenario_pnl:.2f} ({pnl_change:+.2f} from current)
+            """)
+
+            if pnl_change > 0:
+                st.success(f"📈 This scenario would IMPROVE your position by ${pnl_change:.2f}")
+            elif pnl_change < 0:
+                st.error(f"📉 This scenario would HURT your position by ${abs(pnl_change):.2f}")
+            else:
+                st.info("➡️ No change in P&L")
 
 # Footer
 st.divider()

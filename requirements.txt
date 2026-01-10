@@ -6,3 +6,4 @@ scipy
 requests
 python-dotenv
 scikit-learn
+plotly
