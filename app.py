@@ -374,48 +374,85 @@ class BacktestAgent:
                 })
         return pd.DataFrame(results)
 
-    def simulate_ralph_wiggum(self, df, dte=7):
+    def simulate_0dte_straddle(self, df):
         """
-        Ralph Wiggum Method: Win-rate focused strategy
-        Take small, quick profits frequently rather than waiting for big moves
-        Goal: 70%+ win rate with tight stops and quick exits
+        0DTE ATM Straddle: Buy ATM call + put expiring same day
+        Simple execution: Enter at market open, exit at close
+        Profits from big intraday moves in either direction
+        """
+        results = []
+        for idx, row in df.iterrows():
+            entry_price = row['close']
+
+            # Simulate ATM straddle cost (simplified: 2% of stock price)
+            straddle_cost = entry_price * 0.02
+
+            # Exit at close - calculate move
+            if idx < len(df) - 1:
+                next_close = df.iloc[idx + 1]['close']
+                move = abs(next_close - entry_price)
+
+                # P&L: move minus cost of straddle
+                # If move > cost, profit; if move < cost, loss
+                pnl = (move - straddle_cost) * 100  # Per straddle
+
+                outcome = 'WIN' if pnl > 0 else 'LOSS'
+
+                results.append({
+                    'date': row['date'],
+                    'entry_price': entry_price,
+                    'exit_price': next_close,
+                    'pnl': pnl,
+                    'outcome': outcome,
+                    'strategy': '0DTE Straddle'
+                })
+
+        return pd.DataFrame(results)
+
+    def simulate_credit_spread(self, df, dte=7):
+        """
+        Credit Spread: Sell OTM put, buy further OTM put
+        Simple high-probability strategy: collect premium if price stays above short strike
         """
         results = []
         for idx, row in df.iterrows():
             if idx % dte == 0 and idx + dte < len(df):
                 entry_price = row['close']
+
+                # Sell put 5% OTM, buy put 7% OTM
+                short_strike = entry_price * 0.95
+                long_strike = entry_price * 0.93
+
+                # Credit received: ~$2 per $100 spread (simplified)
+                spread_width = short_strike - long_strike
+                credit_received = spread_width * 0.40  # Assume collect 40% of width
+
+                # Check price at expiration
                 exit_price = df.iloc[idx + dte]['close']
 
-                # Small profit target (1-2%) and tight stop (0.5-1%)
-                profit_target = entry_price * 1.015  # 1.5% profit
-                stop_loss = entry_price * 0.995    # 0.5% stop
-
-                # Determine if we would have hit target or stop during the period
-                period_data = df.iloc[idx:idx+dte]
-                hit_target = (period_data['high'] >= profit_target).any()
-                hit_stop = (period_data['low'] <= stop_loss).any()
-
-                # Calculate P&L based on what hit first
-                if hit_target and not hit_stop:
-                    # Win: hit target
-                    pnl = (profit_target - entry_price) * 100  # Per contract
+                # Calculate P&L
+                if exit_price >= short_strike:
+                    # Price above short strike: keep full credit (WIN)
+                    pnl = credit_received * 100
                     outcome = 'WIN'
-                elif hit_stop:
-                    # Loss: hit stop
-                    pnl = (stop_loss - entry_price) * 100
+                elif exit_price <= long_strike:
+                    # Price below long strike: max loss (LOSS)
+                    max_loss = spread_width - credit_received
+                    pnl = -max_loss * 100
                     outcome = 'LOSS'
                 else:
-                    # Exit at close if neither hit
-                    pnl = (exit_price - entry_price) * 100
-                    outcome = 'BREAK-EVEN' if abs(pnl) < 10 else ('WIN' if pnl > 0 else 'LOSS')
+                    # Price between strikes: partial loss
+                    intrinsic = short_strike - exit_price
+                    pnl = (credit_received - intrinsic) * 100
+                    outcome = 'WIN' if pnl > 0 else 'LOSS'
 
                 results.append({
                     'date': row['date'],
                     'entry_price': entry_price,
-                    'exit_price': exit_price if not hit_target and not hit_stop else (profit_target if hit_target else stop_loss),
+                    'exit_price': exit_price,
                     'pnl': pnl,
                     'outcome': outcome,
-                    'strategy': 'Ralph Wiggum'
+                    'strategy': 'Credit Spread'
                 })
 
         return pd.DataFrame(results)
@@ -434,8 +471,10 @@ class BacktestAgent:
             results = self.simulate_bull_call_spread(df)
         elif self.strategy_type == "Wheel Strategy":
             results = self.simulate_wheel_strategy(df)
-        elif self.strategy_type == "Ralph Wiggum (Win-Rate Focus)":
-            results = self.simulate_ralph_wiggum(df)
+        elif self.strategy_type == "0DTE ATM Straddle":
+            results = self.simulate_0dte_straddle(df)
+        elif self.strategy_type == "Credit Spread":
+            results = self.simulate_credit_spread(df)
         else:
             return None
 
@@ -959,7 +998,7 @@ with tab4:
         # Strategy selection
         strategy = st.selectbox(
             "Select Strategy",
-            ["Iron Condor", "Bull Call Spread", "Wheel Strategy", "Ralph Wiggum (Win-Rate Focus)"],
+            ["Iron Condor", "Bull Call Spread", "Wheel Strategy", "0DTE ATM Straddle", "Credit Spread"],
             help="Choose the options strategy to backtest"
         )
 
