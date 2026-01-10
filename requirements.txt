@@ -5,3 +5,4 @@ numpy
 scipy
 requests
 python-dotenv
+scikit-learn

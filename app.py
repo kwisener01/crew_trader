@@ -7,6 +7,7 @@ from datetime import datetime, timedelta
 from openai import OpenAI
 import os
 import time
+from ml_predictor import predict_price_direction
 
 # ==========================================
 # CONFIGURATION (CLOUD SECURE)
@@ -761,32 +762,95 @@ with tab1:
 
         if st.button("📡 Generate Signals", use_container_width=True, disabled=not selected_timeframes, type="primary"):
             if selected_timeframes and market_data:
-                with st.spinner(f"Analyzing {symbol} across {len(selected_timeframes)} timeframes..."):
-                    # Get current Greeks for context
-                    if 'greeks' in locals() and 'market_data' in locals():
-                        greeks_summary = f"""
-                        Delta: {greeks['delta']:.4f}
-                        Gamma: {greeks['gamma']:.4f}
-                        Theta: {greeks['theta']:.4f}
-                        Vega: {greeks['vega']:.4f}
-                        """
-                    else:
-                        greeks_summary = "No Greeks calculated. Analysis based on price action."
+                # Create two columns for AI and ML predictions
+                col_ai, col_ml = st.columns(2)
 
-                    predictions = get_multi_timeframe_prediction(
-                        symbol,
-                        market_data['last'],
-                        greeks_summary,
-                        market_data,
-                        selected_timeframes
-                    )
+                # AI Predictions Column
+                with col_ai:
+                    st.subheader("🤖 AI Predictions (GPT-4)")
+                    with st.spinner("Generating AI signals..."):
+                        # Get current Greeks for context
+                        if 'greeks' in locals() and 'market_data' in locals():
+                            greeks_summary = f"""
+                            Delta: {greeks['delta']:.4f}
+                            Gamma: {greeks['gamma']:.4f}
+                            Theta: {greeks['theta']:.4f}
+                            Vega: {greeks['vega']:.4f}
+                            """
+                        else:
+                            greeks_summary = "No Greeks calculated. Analysis based on price action."
 
-                    st.success(f"✅ Signals generated for {len(selected_timeframes)} timeframes")
-                    st.markdown("---")
-                    st.markdown(predictions)
+                        predictions = get_multi_timeframe_prediction(
+                            symbol,
+                            market_data['last'],
+                            greeks_summary,
+                            market_data,
+                            selected_timeframes
+                        )
 
-                    # Add trading note
-                    st.info("💡 **Trading Note**: Always use proper position sizing and risk management. These are AI-generated signals, not financial advice.")
+                        st.markdown(predictions)
+
+                # ML Predictions Column
+                with col_ml:
+                    st.subheader("📊 ML Predictions (K-Means, KNN, Bayesian)")
+                    with st.spinner("Running ML models..."):
+                        # Fetch historical data for ML
+                        end_date = datetime.now()
+                        start_date = end_date - timedelta(days=90)
+                        hist_data = fetch_historical_data(
+                            symbol,
+                            start_date.strftime("%Y-%m-%d"),
+                            end_date.strftime("%Y-%m-%d")
+                        )
+
+                        if not hist_data.empty:
+                            # Get ML prediction
+                            ml_result = predict_price_direction(hist_data, market_data['last'], lookback_days=60)
+
+                            if ml_result and 'ensemble' in ml_result:
+                                ensemble = ml_result['ensemble']
+                                individual = ml_result['individual_predictions']
+
+                                # Display Ensemble Prediction
+                                st.markdown("### 🎯 Ensemble Prediction")
+
+                                # Signal with color coding
+                                signal_color = {
+                                    'LONG': '🟢',
+                                    'SHORT': '🔴',
+                                    'HOLD': '🟡'
+                                }
+
+                                st.markdown(f"""
+**Signal**: {signal_color.get(ensemble['direction'], '⚪')} **{ensemble['direction']}**
+**Target**: ${ensemble['target']:.2f}
+**Stop Loss**: ${ensemble['stop_loss']:.2f}
+**Confidence**: {ensemble['confidence']:.1f}%
+
+**Model Votes**:
+- LONG: {ensemble['votes']['LONG']}
+- SHORT: {ensemble['votes']['SHORT']}
+- HOLD: {ensemble['votes']['HOLD']}
+                                """)
+
+                                # Individual Model Predictions
+                                with st.expander("📈 Individual Model Breakdown"):
+                                    for model_name, pred in individual.items():
+                                        if pred:
+                                            st.markdown(f"**{pred['model']}**")
+                                            st.write(f"- Signal: {pred['direction']}")
+                                            st.write(f"- Target: ${pred['target']:.2f}")
+                                            st.write(f"- Stop: ${pred['stop_loss']:.2f}")
+                                            st.write(f"- Confidence: {pred['confidence']:.1f}%")
+                                            st.divider()
+                            else:
+                                st.warning("Insufficient data for ML predictions")
+                        else:
+                            st.warning("Unable to fetch historical data for ML analysis")
+
+                # Trading note spanning both columns
+                st.markdown("---")
+                st.info("💡 **Trading Note**: Combine AI and ML signals for better decision-making. Always use proper position sizing and risk management.")
 
             elif not market_data:
                 st.error("Unable to fetch market data. Check API credentials.")
