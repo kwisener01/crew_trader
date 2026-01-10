@@ -451,16 +451,14 @@ with st.sidebar:
     if auto_refresh_enabled:
         current_time = time.time()
         time_since_refresh = current_time - st.session_state.last_refresh
+        time_until_refresh = max(0, refresh_interval - int(time_since_refresh))
 
+        # Display refresh status
+        st.caption(f"⏱️ Auto-refresh: Every {refresh_interval}s | Next in ~{time_until_refresh}s")
+
+        # Only trigger refresh when interval is reached
         if time_since_refresh >= refresh_interval:
             st.session_state.last_refresh = current_time
-            st.rerun()
-
-        # Show countdown
-        time_until_refresh = refresh_interval - int(time_since_refresh)
-        st.caption(f"⏱️ Next refresh in: {max(0, time_until_refresh)}s")
-        time.sleep(1)
-        if time_until_refresh > 0:
             st.rerun()
 
     st.divider()
