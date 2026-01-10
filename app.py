@@ -324,15 +324,45 @@ with tab2:
                     with col_call:
                         st.subheader("📞 Calls")
                         if not calls.empty:
-                            calls_display = calls[['strike', 'last', 'bid', 'ask', 'volume', 'open_interest', 'greeks.delta', 'greeks.gamma', 'greeks.theta', 'greeks.vega']].copy()
-                            calls_display.columns = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI', 'Delta', 'Gamma', 'Theta', 'Vega']
+                            # Select basic columns, safely handle Greeks if available
+                            display_cols = ['strike', 'last', 'bid', 'ask', 'volume', 'open_interest']
+
+                            # Check if Greeks are available in the dataframe
+                            if 'greeks' in calls.columns:
+                                # Extract Greeks from nested structure
+                                calls['delta'] = calls['greeks'].apply(lambda x: x.get('delta', 0) if isinstance(x, dict) else 0)
+                                calls['gamma'] = calls['greeks'].apply(lambda x: x.get('gamma', 0) if isinstance(x, dict) else 0)
+                                calls['theta'] = calls['greeks'].apply(lambda x: x.get('theta', 0) if isinstance(x, dict) else 0)
+                                calls['vega'] = calls['greeks'].apply(lambda x: x.get('vega', 0) if isinstance(x, dict) else 0)
+                                display_cols.extend(['delta', 'gamma', 'theta', 'vega'])
+
+                            calls_display = calls[display_cols].copy()
+                            col_names = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI']
+                            if len(display_cols) > 6:
+                                col_names.extend(['Delta', 'Gamma', 'Theta', 'Vega'])
+                            calls_display.columns = col_names
                             st.dataframe(calls_display, use_container_width=True)
 
                     with col_put:
                         st.subheader("📉 Puts")
                         if not puts.empty:
-                            puts_display = puts[['strike', 'last', 'bid', 'ask', 'volume', 'open_interest', 'greeks.delta', 'greeks.gamma', 'greeks.theta', 'greeks.vega']].copy()
-                            puts_display.columns = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI', 'Delta', 'Gamma', 'Theta', 'Vega']
+                            # Select basic columns, safely handle Greeks if available
+                            display_cols = ['strike', 'last', 'bid', 'ask', 'volume', 'open_interest']
+
+                            # Check if Greeks are available in the dataframe
+                            if 'greeks' in puts.columns:
+                                # Extract Greeks from nested structure
+                                puts['delta'] = puts['greeks'].apply(lambda x: x.get('delta', 0) if isinstance(x, dict) else 0)
+                                puts['gamma'] = puts['greeks'].apply(lambda x: x.get('gamma', 0) if isinstance(x, dict) else 0)
+                                puts['theta'] = puts['greeks'].apply(lambda x: x.get('theta', 0) if isinstance(x, dict) else 0)
+                                puts['vega'] = puts['greeks'].apply(lambda x: x.get('vega', 0) if isinstance(x, dict) else 0)
+                                display_cols.extend(['delta', 'gamma', 'theta', 'vega'])
+
+                            puts_display = puts[display_cols].copy()
+                            col_names = ['Strike', 'Last', 'Bid', 'Ask', 'Volume', 'OI']
+                            if len(display_cols) > 6:
+                                col_names.extend(['Delta', 'Gamma', 'Theta', 'Vega'])
+                            puts_display.columns = col_names
                             st.dataframe(puts_display, use_container_width=True)
                 else:
                     st.error("No options data available.")
