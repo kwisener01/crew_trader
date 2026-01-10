@@ -234,39 +234,49 @@ def fetch_historical_data(symbol, start_date, end_date):
     return pd.DataFrame()
 
 def get_multi_timeframe_prediction(symbol, current_price, greeks_data, market_data, timeframes):
-    """Get AI predictions for multiple timeframes"""
+    """Get AI predictions for multiple timeframes with actionable signals"""
     timeframe_str = ", ".join(timeframes)
 
-    prompt = f"""You are an institutional options trading analyst. Provide predictions for {symbol} across multiple timeframes.
+    prompt = f"""You are a professional day trader providing actionable trading signals for {symbol}.
 
 Current Market State:
+- Symbol: {symbol}
 - Current Price: ${current_price:.2f}
-- Change: {market_data.get('change_percentage', 0):.2f}%
+- Change Today: {market_data.get('change_percentage', 0):.2f}%
 - Volume: {market_data.get('volume', 0):,}
 
-Current Greeks:
+Current Greeks Context:
 {greeks_data}
 
-Provide predictions for these timeframes: {timeframe_str}
+Provide SIMPLE, ACTIONABLE signals for these timeframes: {timeframe_str}
 
-For EACH timeframe, provide:
-1. Expected Price Movement (direction and magnitude)
-2. Volatility Forecast (increase/decrease/stable)
-3. Optimal Strategy (e.g., bull call spread, iron condor, etc.)
-4. Risk Level (Low/Medium/High)
-5. Confidence Score (0-100%)
+For EACH timeframe, provide EXACTLY in this format:
 
-Format your response clearly with headers for each timeframe."""
+**[Timeframe Name]**
+- Signal: LONG or SHORT or HOLD
+- Target: $XXX.XX
+- Stop Loss: $XXX.XX
+- Confidence: XX%
+
+Rules:
+1. LONG = Buy/Bullish, SHORT = Sell/Bearish, HOLD = No clear direction
+2. Target = Expected price target for the move
+3. Stop Loss = Where to exit if wrong
+4. Confidence = Your conviction level (0-100%)
+5. Keep targets realistic based on timeframe (1min: small moves, 1 month: larger moves)
+6. Be decisive - prefer LONG or SHORT over HOLD
+
+Provide signals for ALL requested timeframes. Be concise."""
 
     try:
         response = client.chat.completions.create(
             model="gpt-4-turbo-preview",
             messages=[
-                {"role": "system", "content": "You are an elite options trading strategist with expertise in multi-timeframe analysis."},
+                {"role": "system", "content": "You are a decisive day trader who provides clear LONG/SHORT/HOLD signals with specific price targets and stop losses."},
                 {"role": "user", "content": prompt}
             ],
-            temperature=0.7,
-            max_tokens=1000
+            temperature=0.6,
+            max_tokens=800
         )
         return response.choices[0].message.content
     except Exception as e:
@@ -434,7 +444,22 @@ if 'last_refresh' not in st.session_state:
 # Sidebar Configuration
 with st.sidebar:
     st.header("⚙️ Configuration")
-    symbol = st.text_input("Symbol", value="SPY", help="Enter ticker symbol")
+
+    # Symbol selection with quick picks
+    col_sym1, col_sym2 = st.columns([2, 1])
+    with col_sym1:
+        symbol_input = st.selectbox(
+            "Symbol",
+            options=["SPY", "QQQ", "Custom"],
+            help="Select SPY, QQQ, or enter custom symbol"
+        )
+    with col_sym2:
+        if symbol_input == "Custom":
+            custom_symbol = st.text_input("", value="IWM", label_visibility="collapsed")
+            symbol = custom_symbol.upper()
+        else:
+            symbol = symbol_input
+
     risk_free_rate = st.slider("Risk-Free Rate (%)", 0.0, 10.0, 5.0) / 100
 
     st.divider()
@@ -667,15 +692,32 @@ with tab2:
         st.warning("Unable to fetch expiration dates.")
 
 with tab3:
-    st.header("🔮 Multi-Timeframe Predictions")
+    st.header(f"🔮 Trading Signals: {symbol}")
 
-    st.info("📊 Get AI-powered predictions across multiple timeframes to optimize your options strategy.")
+    st.info("📈 Get actionable LONG/SHORT/HOLD signals with precise targets and stop losses")
 
     # Timeframe selection
     col1, col2 = st.columns([1, 2])
 
     with col1:
         st.subheader("Select Timeframes")
+
+        # Quick preset buttons
+        st.caption("Quick Presets:")
+        col_preset1, col_preset2 = st.columns(2)
+        with col_preset1:
+            if st.button("⚡ Scalp (1m, 5m)", use_container_width=True):
+                st.session_state.selected_tf = ["1 Minute", "5 Minutes"]
+        with col_preset2:
+            if st.button("📊 Swing (1w, 1mo)", use_container_width=True):
+                st.session_state.selected_tf = ["1 Week", "1 Month"]
+
+        st.divider()
+
+        # Initialize session state for timeframes
+        if 'selected_tf' not in st.session_state:
+            st.session_state.selected_tf = ["5 Minutes", "1 Week", "1 Month"]
+
         timeframe_options = {
             "1 Minute": "1 Minute",
             "5 Minutes": "5 Minutes",
@@ -689,57 +731,67 @@ with tab3:
 
         selected_timeframes = []
         for label, value in timeframe_options.items():
-            if st.checkbox(label, value=(label in ["5 Minutes", "1 Week", "1 Month"])):
+            if st.checkbox(label, value=(value in st.session_state.selected_tf), key=f"tf_{label}"):
                 selected_timeframes.append(value)
+
+        if selected_timeframes:
+            st.session_state.selected_tf = selected_timeframes
 
         if not selected_timeframes:
             st.warning("⚠️ Please select at least one timeframe.")
 
     with col2:
-        st.subheader("Prediction Engine")
+        st.subheader("Trading Signals")
 
-        if st.button("🔮 Generate Predictions", use_container_width=True, disabled=not selected_timeframes):
-            if selected_timeframes:
-                market_data = fetch_market_data(symbol)
+        # Display current market data first
+        market_data = fetch_market_data(symbol)
+        if market_data:
+            metric_cols = st.columns(4)
+            with metric_cols[0]:
+                st.metric("Current Price", f"${market_data['last']:.2f}")
+            with metric_cols[1]:
+                delta_color = "normal" if market_data['change_percentage'] >= 0 else "inverse"
+                st.metric("Change", f"{market_data['change_percentage']:.2f}%", delta=market_data['change'])
+            with metric_cols[2]:
+                st.metric("Volume", f"{market_data['volume']:,}")
+            with metric_cols[3]:
+                st.metric("Spread", f"${market_data['ask'] - market_data['bid']:.2f}")
 
-                if market_data:
-                    with st.spinner("Analyzing market conditions and generating predictions..."):
-                        # Get current Greeks for context
-                        if 'greeks' in locals() and 'market_data' in locals():
-                            greeks_summary = f"""
-                            Delta: {greeks['delta']:.4f}
-                            Gamma: {greeks['gamma']:.4f}
-                            Theta: {greeks['theta']:.4f}
-                            Vega: {greeks['vega']:.4f}
-                            """
-                        else:
-                            greeks_summary = "Greeks not yet calculated. Using current market conditions only."
+        st.divider()
 
-                        predictions = get_multi_timeframe_prediction(
-                            symbol,
-                            market_data['last'],
-                            greeks_summary,
-                            market_data,
-                            selected_timeframes
-                        )
+        if st.button("📡 Generate Signals", use_container_width=True, disabled=not selected_timeframes, type="primary"):
+            if selected_timeframes and market_data:
+                with st.spinner(f"Analyzing {symbol} across {len(selected_timeframes)} timeframes..."):
+                    # Get current Greeks for context
+                    if 'greeks' in locals() and 'market_data' in locals():
+                        greeks_summary = f"""
+                        Delta: {greeks['delta']:.4f}
+                        Gamma: {greeks['gamma']:.4f}
+                        Theta: {greeks['theta']:.4f}
+                        Vega: {greeks['vega']:.4f}
+                        """
+                    else:
+                        greeks_summary = "No Greeks calculated. Analysis based on price action."
 
-                        st.markdown("### 📊 Prediction Results")
-                        st.markdown(predictions)
+                    predictions = get_multi_timeframe_prediction(
+                        symbol,
+                        market_data['last'],
+                        greeks_summary,
+                        market_data,
+                        selected_timeframes
+                    )
 
-                        # Display market snapshot
-                        st.divider()
-                        st.subheader("📸 Current Market Snapshot")
-                        metric_cols = st.columns(4)
-                        with metric_cols[0]:
-                            st.metric("Price", f"${market_data['last']:.2f}")
-                        with metric_cols[1]:
-                            st.metric("Change", f"{market_data['change_percentage']:.2f}%")
-                        with metric_cols[2]:
-                            st.metric("Volume", f"{market_data['volume']:,}")
-                        with metric_cols[3]:
-                            st.metric("Bid/Ask", f"${market_data['bid']:.2f}/${market_data['ask']:.2f}")
-                else:
-                    st.error("Unable to fetch market data.")
+                    st.success(f"✅ Signals generated for {len(selected_timeframes)} timeframes")
+                    st.markdown("---")
+                    st.markdown(predictions)
+
+                    # Add trading note
+                    st.info("💡 **Trading Note**: Always use proper position sizing and risk management. These are AI-generated signals, not financial advice.")
+
+            elif not market_data:
+                st.error("Unable to fetch market data. Check API credentials.")
+        else:
+            st.info("👈 Select timeframes and click 'Generate Signals' to get trading recommendations")
 
 with tab4:
     st.header("📈 Strategy Backtesting")
