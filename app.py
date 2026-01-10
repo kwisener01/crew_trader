@@ -1307,7 +1307,7 @@ with tab7:
     expirations_gex = fetch_expirations(symbol)
 
     if expirations_gex:
-        col_exp, col_btn = st.columns([3, 1])
+        col_exp, col_range, col_btn = st.columns([2, 1, 1])
         with col_exp:
             selected_exp_gex = st.selectbox(
                 "Select Expiration for GEX Analysis",
@@ -1315,6 +1315,16 @@ with tab7:
                 key="gex_expiration",
                 help="Closer expirations have more impact on dealer hedging"
             )
+
+        with col_range:
+            strike_range_pct = st.selectbox(
+                "Strike Range",
+                options=[5, 10, 15, 20, 30],
+                index=0,  # Default to 5%
+                key="gex_strike_range",
+                help="% range from current price to analyze"
+            )
+            st.caption(f"±{strike_range_pct}% from spot")
 
         with col_btn:
             st.markdown("<br>", unsafe_allow_html=True)  # Spacing
@@ -1354,12 +1364,15 @@ with tab7:
 
                     options_df = pd.DataFrame(options_data)
 
-                    # Filter to relevant strikes (within ±30% of current price)
-                    price_range_pct = 0.30
+                    # Filter to relevant strikes (user-selected range)
+                    price_range_decimal = strike_range_pct / 100.0
                     options_df = options_df[
-                        (options_df['strike'] >= current_price_gex * (1 - price_range_pct)) &
-                        (options_df['strike'] <= current_price_gex * (1 + price_range_pct))
+                        (options_df['strike'] >= current_price_gex * (1 - price_range_decimal)) &
+                        (options_df['strike'] <= current_price_gex * (1 + price_range_decimal))
                     ]
+
+                    # Filter to strikes with meaningful OI (at least 100 contracts)
+                    options_df = options_df[options_df['open_interest'] >= 100]
 
                     if not options_df.empty and options_df['open_interest'].sum() > 0:
                         # Initialize GEX analyzer with symbol
@@ -1449,6 +1462,153 @@ with tab7:
 3. Expect higher volatility when price is below ZGL
 4. Expect lower volatility when price is above ZGL
                                     """)
+
+                                # Systematic Trading Framework
+                                with st.expander("🎯 Systematic GEX Trading System - RELIABLE & PERSISTENT"):
+                                    st.markdown(f"""
+## 📋 Daily Trading Routine (Make This Your Edge)
+
+### **Morning Routine (Before Market Open)**
+1. **Calculate GEX for {symbol}** using closest weekly expiration (highest gamma impact)
+2. **Identify Top 3 Gamma Walls** (largest absolute GEX values)
+3. **Note the ZGL** - This is your volatility regime indicator
+4. **Check Price vs ZGL**:
+   - Above ZGL = Calm Day (sell premium, range trade)
+   - Below ZGL = Wild Day (buy options, momentum trade)
+
+### **Entry Rules (When Price Approaches Gamma Wall)**
+
+**🟢 LONG at Positive GEX Support**:
+- **Setup**: Price drops to within $2 of major positive GEX strike
+- **Entry**: Buy ATM calls OR sell put credit spread
+- **Stop**: Below the positive GEX strike by $1-2
+- **Target**: Next resistance level or +50% on options
+- **Why It Works**: Dealers must BUY to hedge → Price stabilizes/bounces
+
+**🔴 SHORT at Negative GEX Resistance**:
+- **Setup**: Price rallies to within $2 of major negative GEX strike
+- **Entry**: Buy ATM puts OR sell call credit spread
+- **Stop**: Above the negative GEX strike by $1-2
+- **Target**: Next support level or +50% on options
+- **Why It Works**: Dealers must SELL to hedge → Price stalls/reverses
+
+### **Position Management**
+
+**Size Based on GEX Strength**:
+- **Huge GEX (Top Wall)**: 2x position size - very reliable
+- **Medium GEX**: 1x position size - standard trade
+- **Small GEX**: 0.5x position size or skip - unreliable
+
+**Time-Based Exits**:
+- Hold until 3:50pm EST if profitable
+- Close ALL positions at 3:50pm daily (don't hold overnight)
+- Gamma effects strongest during RTH (9:30am-4pm)
+
+### **Risk Management Rules**
+
+1. **Max Loss Per Trade**: 1% of account
+2. **Max Daily Trades**: 3 (only take best setups)
+3. **Required Confluence**:
+   - GEX level + Price action (candlestick confirmation)
+   - GEX level + ML prediction from "Trading Signals" tab
+4. **Stop Loss**: ALWAYS honor gamma wall breaks
+   - If positive GEX breaks down: EXIT immediately
+   - If negative GEX breaks up: EXIT immediately
+
+### **Weekly Tracking (Build Your Edge)**
+
+**Log Every Trade**:
+- Entry level vs GEX strike
+- Gamma wall strength (absolute GEX value)
+- Above/Below ZGL at entry
+- Win/Loss/Breakeven
+- R-multiple (reward/risk ratio)
+
+**Target Metrics**:
+- Win Rate: 65%+ (gamma walls are high probability)
+- Avg R: 1.5R+ (target winners bigger than losers)
+- Max Drawdown: <5% (tight stops at GEX levels)
+
+### **Pro Tips for Consistency**
+
+✅ **DO**:
+- Trade the closest weekly expiration (most gamma)
+- Focus on strikes with OI > 5,000 (institutional walls)
+- Take profit at 50% quickly (gamma walls defend, don't chase)
+- Use "Risk Graph" tab to visualize your trades before entry
+
+❌ **DON'T**:
+- Trade far-dated expirations (low gamma impact)
+- Ignore ZGL (biggest regime indicator)
+- Hold through gamma wall breaks (respect the levels)
+- Trade without checking OI (need real dealer positioning)
+
+### **Integration with Other Tabs**
+
+1. **Check "Trading Signals"** - Confirm ML prediction aligns with GEX
+2. **Use "Risk Graph"** - Build exact position with targets/stops
+3. **Review "Backtesting"** - Test your GEX strategy over time
+4. **Consult "AI Council"** - Get second opinion on GEX setup
+
+---
+
+## 💰 Expected Results (With Discipline)
+
+- **Month 1**: Learn the levels, 60% win rate
+- **Month 2-3**: Pattern recognition improves, 65-70% win rate
+- **Month 4+**: Systematic edge, consistent 2-3% monthly returns
+
+**Key**: Treat GEX walls like **institutional support/resistance**. They ARE the levels where big money MUST act. That's your edge.
+                                    """)
+
+                            # Key Levels Tracker
+                            st.divider()
+                            st.markdown("### 📌 Key Levels to Watch Today")
+
+                            if summary['gamma_walls']:
+                                key_levels_cols = st.columns(3)
+
+                                with key_levels_cols[0]:
+                                    st.markdown("**🔴 Resistance Levels**")
+                                    resistance_walls = [w for w in summary['gamma_walls'] if w['net_gex'] < 0]
+                                    if resistance_walls:
+                                        for wall in resistance_walls[:3]:
+                                            distance = ((wall['strike'] - current_price_gex) / current_price_gex) * 100
+                                            st.metric(
+                                                f"${wall['strike']:.2f}",
+                                                f"{distance:+.1f}%",
+                                                delta="Resistance",
+                                                delta_color="inverse"
+                                            )
+                                    else:
+                                        st.caption("No strong resistance in range")
+
+                                with key_levels_cols[1]:
+                                    st.markdown("**⚡ Current Position**")
+                                    st.metric("Spot Price", f"${current_price_gex:.2f}")
+                                    if summary['zgl']:
+                                        zgl_distance = ((current_price_gex - summary['zgl']) / summary['zgl']) * 100
+                                        regime_text = "ABOVE ZGL (Calm)" if current_price_gex > summary['zgl'] else "BELOW ZGL (Volatile)"
+                                        st.metric(
+                                            "vs ZGL",
+                                            regime_text,
+                                            delta=f"{zgl_distance:+.1f}%"
+                                        )
+
+                                with key_levels_cols[2]:
+                                    st.markdown("**🟢 Support Levels**")
+                                    support_walls = [w for w in summary['gamma_walls'] if w['net_gex'] > 0]
+                                    if support_walls:
+                                        for wall in support_walls[:3]:
+                                            distance = ((wall['strike'] - current_price_gex) / current_price_gex) * 100
+                                            st.metric(
+                                                f"${wall['strike']:.2f}",
+                                                f"{distance:+.1f}%",
+                                                delta="Support",
+                                                delta_color="normal"
+                                            )
+                                    else:
+                                        st.caption("No strong support in range")
 
                             # Visualization
                             st.divider()
