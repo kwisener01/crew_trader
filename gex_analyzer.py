@@ -75,9 +75,10 @@ class GEXAnalyzer:
                         self.risk_free_rate, iv
                     )
 
-                    # Dealers are SHORT calls → negative gamma exposure
-                    # GEX = OI × Gamma × Strike × 100 (contract multiplier)
-                    call_gex += -1 * oi * gamma * strike * 100
+                    # Dealers are SHORT calls → negative gamma exposure (must sell as price rises)
+                    # GEX = OI × Gamma × Spot × Strike × 0.01
+                    # Using simplified formula: OI × Gamma × Strike × 100 (contract size)
+                    call_gex += -1 * oi * gamma * self.current_price * strike * 0.01
 
             # Calculate gamma for puts at this strike
             put_gex = 0
@@ -92,11 +93,15 @@ class GEXAnalyzer:
                         self.risk_free_rate, iv
                     )
 
-                    # Dealers are SHORT puts → positive gamma exposure (on downside)
-                    put_gex += -1 * oi * gamma * strike * 100
+                    # Dealers are SHORT puts → positive gamma exposure (stabilizing on downside)
+                    # Positive because dealers must BUY as price falls toward this strike
+                    # GEX = OI × Gamma × Spot × Strike × 0.01
+                    put_gex += 1 * oi * gamma * self.current_price * strike * 0.01
 
-            # Net GEX (market convention: calls negative, puts positive from dealer perspective)
-            net_gex = put_gex + call_gex  # Both are negative for dealer, but puts less negative
+            # Net GEX = Put GEX (positive) + Call GEX (negative)
+            # Above spot: calls dominate (negative GEX) → dealers amplify
+            # Below spot: puts dominate (positive GEX) → dealers stabilize
+            net_gex = put_gex + call_gex
 
             results.append({
                 'strike': strike,
