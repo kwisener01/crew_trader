@@ -88,7 +88,7 @@ class MLPredictor:
         data = data.dropna()
 
         if len(data) < 20:  # Need minimum data points (lowered for limited history)
-            return None, None
+            return None, None, None
 
         # Create target variable (1 = price up, 0 = price down)
         data['target'] = (data['close'].shift(-1) > data['close']).astype(int)
@@ -98,11 +98,11 @@ class MLPredictor:
         y = data['target'].values[:-1]  # Remove last row (no future price)
         X = X[:-1]  # Align with y
 
-        return X, y
+        return X, y, data
 
     def predict_with_kmeans(self, df, current_price):
         """Use K-Means clustering to identify market regime and predict"""
-        X, y = self.prepare_features(df)
+        X, y, data = self.prepare_features(df)
 
         if X is None:
             return None
@@ -118,9 +118,11 @@ class MLPredictor:
         current_features = X_scaled[-1].reshape(1, -1)
         current_cluster = kmeans.predict(current_features)[0]
 
-        # Analyze cluster behavior
+        # Analyze cluster behavior using the cleaned data
         cluster_mask = clusters == current_cluster
-        cluster_returns = df['close'].pct_change()[1:][cluster_mask[:-1]]
+        # Use data (cleaned df) which aligns with clusters
+        data_aligned = data.iloc[:-1].reset_index(drop=True)  # Remove last row to align with X
+        cluster_returns = data_aligned.loc[cluster_mask, 'close'].pct_change()
 
         avg_return = cluster_returns.mean()
         std_return = cluster_returns.std()
@@ -153,7 +155,7 @@ class MLPredictor:
 
     def predict_with_knn(self, df, current_price, k=5):
         """Use K-Nearest Neighbors for pattern matching prediction"""
-        X, y = self.prepare_features(df)
+        X, y, data = self.prepare_features(df)
 
         if X is None or len(X) < k + 10:
             return None
@@ -176,7 +178,9 @@ class MLPredictor:
 
         # Get distances to neighbors to estimate move size
         distances, indices = knn.kneighbors(X_current_scaled)
-        neighbor_returns = df['close'].pct_change().iloc[indices[0]].values
+        # Use cleaned data aligned with X
+        data_aligned = data.iloc[:-1].reset_index(drop=True)
+        neighbor_returns = data_aligned.iloc[indices[0]]['close'].pct_change().values
         avg_neighbor_return = np.mean(neighbor_returns)
         std_neighbor_return = np.std(neighbor_returns)
 
@@ -203,7 +207,7 @@ class MLPredictor:
 
     def predict_with_bayesian(self, df, current_price):
         """Use Naive Bayesian classifier for probabilistic prediction"""
-        X, y = self.prepare_features(df)
+        X, y, data = self.prepare_features(df)
 
         if X is None:
             return None
@@ -220,15 +224,22 @@ class MLPredictor:
         prediction = nb.predict(X_current)[0]
         probabilities = nb.predict_proba(X_current)[0]
 
-        # Calculate expected returns based on historical data
+        # Calculate expected returns based on historical data using cleaned data
         up_mask = y_train == 1
         down_mask = y_train == 0
 
-        returns = df['close'].pct_change().dropna()
-        up_returns = returns[up_mask].mean() if up_mask.sum() > 0 else 0.01
-        down_returns = returns[down_mask].mean() if down_mask.sum() > 0 else -0.01
-        up_std = returns[up_mask].std() if up_mask.sum() > 0 else 0.005
-        down_std = returns[down_mask].std() if down_mask.sum() > 0 else 0.005
+        # Use cleaned data aligned with y_train
+        data_aligned = data.iloc[:-2].reset_index(drop=True)  # Remove last 2 rows to align with y_train
+        returns = data_aligned['close'].pct_change().dropna()
+        # Adjust masks to match returns length
+        returns_mask_len = len(returns)
+        up_mask_adj = up_mask[:returns_mask_len]
+        down_mask_adj = down_mask[:returns_mask_len]
+
+        up_returns = returns[up_mask_adj].mean() if up_mask_adj.sum() > 0 else 0.01
+        down_returns = returns[down_mask_adj].mean() if down_mask_adj.sum() > 0 else -0.01
+        up_std = returns[up_mask_adj].std() if up_mask_adj.sum() > 0 else 0.005
+        down_std = returns[down_mask_adj].std() if down_mask_adj.sum() > 0 else 0.005
 
         # Weighted prediction based on probabilities
         expected_return = probabilities[1] * up_returns + probabilities[0] * down_returns
