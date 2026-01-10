@@ -785,9 +785,9 @@ with tab1:
 
         st.divider()
 
-        # Initialize session state for timeframes
+        # Initialize session state for timeframes (default to Scalp settings)
         if 'selected_tf' not in st.session_state:
-            st.session_state.selected_tf = ["5 Minutes", "1 Week", "1 Month"]
+            st.session_state.selected_tf = ["1 Minute", "5 Minutes"]
 
         timeframe_options = {
             "1 Minute": "1 Minute",
